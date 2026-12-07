@@ -12,6 +12,8 @@ import {
   parseTimeDirectiveToSeconds,
   resolvePartition
 } from './sbatchParser';
+import { formatCostSummary } from './costSummary';
+import { buildShareUrl, parseShareParams } from './shareUrl';
 // GitHub icon link fixed in the top-right is rendered inline
 
 // Cluster partition configurations with TRES billing weights
@@ -171,23 +173,39 @@ const CLUSTER_CONFIG = {
 };
 
 function App() {
-  const [cluster, setCluster] = useState('greatlakes');
-  const [jobType, setJobType] = useState('standard');
-  const [partition, setPartition] = useState('standard');
-  const [cores, setCores] = useState(1);
-  const [memory, setMemory] = useState(7);
-  const [gpus, setGpus] = useState(0);
-  const [gpuType, setGpuType] = useState('');
-  const [days, setDays] = useState(0);
-  const [hours, setHours] = useState(1);
-  const [minutes, setMinutes] = useState(0);
-  const [seconds, setSeconds] = useState(0);
-  const [isArrayJob, setIsArrayJob] = useState(false);
-  const [arrayJobCount, setArrayJobCount] = useState(1);
+  // Share links (?cluster=...&partition=...) prefill the form. Parsed once, on first render.
+  const initialShareRef = useRef(undefined);
+  if (initialShareRef.current === undefined) {
+    initialShareRef.current = parseShareParams(window.location.search, CLUSTER_CONFIG);
+  }
+  const initialShare = initialShareRef.current;
+
+  // While cluster/partition/jobType still match the link, the defaults-reset effect below must not
+  // overwrite the link's cores/memory/GPUs. A key (rather than a one-shot flag) is needed because
+  // StrictMode runs that effect twice on mount.
+  const shareLoadedKeyRef = useRef(
+    initialShare ? `${initialShare.cluster}|${initialShare.partition}|${initialShare.jobType}` : null
+  );
+
+  const [cluster, setCluster] = useState(initialShare?.cluster ?? 'greatlakes');
+  const [jobType, setJobType] = useState(initialShare?.jobType ?? 'standard');
+  const [partition, setPartition] = useState(initialShare?.partition ?? 'standard');
+  const [cores, setCores] = useState(initialShare?.cores ?? 1);
+  const [memory, setMemory] = useState(initialShare?.memory ?? 7);
+  const [gpus, setGpus] = useState(initialShare?.gpus ?? 0);
+  const [gpuType, setGpuType] = useState(initialShare?.gpuType ?? '');
+  const [days, setDays] = useState(initialShare?.days ?? 0);
+  const [hours, setHours] = useState(initialShare?.hours ?? 1);
+  const [minutes, setMinutes] = useState(initialShare?.minutes ?? 0);
+  const [seconds, setSeconds] = useState(initialShare?.seconds ?? 0);
+  const [isArrayJob, setIsArrayJob] = useState(initialShare?.jobType === 'array');
+  const [arrayJobCount, setArrayJobCount] = useState(initialShare?.arrayJobCount ?? 1);
   const [showSbatch, setShowSbatch] = useState(false);
   const [showSbatchImport, setShowSbatchImport] = useState(false);
   const [isDarkMode, setIsDarkMode] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
+  const [copiedFormat, setCopiedFormat] = useState(null); // 'text' | 'markdown' | null
+  const copiedFormatTimerRef = useRef(null);
   const [sbatchHeaderInput, setSbatchHeaderInput] = useState('');
   const [sbatchImportFeedback, setSbatchImportFeedback] = useState(null);
   const [importedScriptExtras, setImportedScriptExtras] = useState({ sbatchDirectives: [], scriptLines: [] });
@@ -223,7 +241,8 @@ function App() {
     // If expanding the script, scroll to it after a short delay to allow for expansion animation
     if (newShowSbatch && sbatchRef.current) {
       setTimeout(() => {
-        sbatchRef.current.scrollIntoView({
+        // The section may have unmounted before the timer fires
+        sbatchRef.current?.scrollIntoView?.({
           behavior: 'smooth',
           block: 'start',
           inline: 'nearest'
@@ -712,6 +731,11 @@ function App() {
 
   // Update default values when partition changes
   useEffect(() => {
+    if (shareLoadedKeyRef.current !== null) {
+      if (shareLoadedKeyRef.current === `${cluster}|${partition}|${jobType}`) return;
+      shareLoadedKeyRef.current = null;
+    }
+
     if (isApplyingSbatchImportRef.current) {
       isApplyingSbatchImportRef.current = false;
       return;
@@ -821,6 +845,63 @@ function App() {
     if (clampedMins > 0) parts.push(`${clampedMins}m`);
     if (clampedSecs > 0) parts.push(`${clampedSecs}s`);
     return parts.join(' ') || '0m';
+  };
+
+  // Copy the cost summary ('text' or 'markdown') plus a link that reopens the calculator with these inputs
+  const handleCopySummary = async (format) => {
+    try {
+      const url = buildShareUrl(
+        {
+          cluster,
+          partition,
+          jobType,
+          cores: clampedCores,
+          memory: clampedMemory,
+          gpus: clampedGpus,
+          gpuType,
+          totalMinutes: clampedTotalMinutes,
+          arrayJobCount: safeArrayJobCount
+        },
+        window.location.origin + import.meta.env.BASE_URL
+      );
+      const summary = formatCostSummary({
+        format,
+        url,
+        total: cost.total,
+        jobType,
+        clusterLabel: currentCluster.label,
+        partitionName: currentPartition.name,
+        runtime: formatTime(),
+        cores: clampedCores,
+        memory: clampedMemory,
+        hasGPU: currentPartition.hasGPU,
+        gpus: clampedGpus,
+        arrayJobCount: safeArrayJobCount,
+        totalMinutes: clampedTotalMinutes
+      });
+      await navigator.clipboard.writeText(summary);
+      setCopiedFormat(format);
+      clearTimeout(copiedFormatTimerRef.current);
+      copiedFormatTimerRef.current = setTimeout(() => setCopiedFormat(null), 2000);
+    } catch (err) {
+      console.error('Failed to copy summary: ', err);
+    }
+  };
+
+  const resultButtonStyle = {
+    background: 'var(--toggle-bg)',
+    color: 'var(--results-text)',
+    border: '1px solid var(--toggle-border)',
+    borderRadius: '8px',
+    padding: '8px 16px',
+    cursor: 'pointer',
+    fontSize: '0.9rem',
+    fontWeight: '500',
+    transition: 'all 0.2s ease'
+  };
+  const resultButtonHover = {
+    onMouseEnter: (e) => { e.target.style.background = 'var(--toggle-hover-bg)'; },
+    onMouseLeave: (e) => { e.target.style.background = 'var(--toggle-bg)'; }
   };
 
   const generateSbatchScript = () => {
@@ -1430,28 +1511,27 @@ function App() {
               This is the maximum cost estimate. Actual cost may be lower dependent on runtime.
             </p>
             
-            <div style={{ marginTop: '16px' }}>
-              <button 
+            <div style={{ marginTop: '16px', display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '8px' }}>
+              <button
                 onClick={handleSbatchToggle}
-                style={{
-                  background: 'var(--toggle-bg)',
-                  color: 'var(--results-text)',
-                  border: '1px solid var(--toggle-border)',
-                  borderRadius: '8px',
-                  padding: '8px 16px',
-                  cursor: 'pointer',
-                  fontSize: '0.9rem',
-                  fontWeight: '500',
-                  transition: 'all 0.2s ease'
-                }}
-                onMouseEnter={(e) => {
-                  e.target.style.background = 'var(--toggle-hover-bg)';
-                }}
-                onMouseLeave={(e) => {
-                  e.target.style.background = 'var(--toggle-bg)';
-                }}
+                style={resultButtonStyle}
+                {...resultButtonHover}
               >
                 {showSbatch ? 'Hide' : 'Show'} SLURM Script
+              </button>
+              <button
+                onClick={() => handleCopySummary('text')}
+                style={resultButtonStyle}
+                {...resultButtonHover}
+              >
+                {copiedFormat === 'text' ? 'Copied!' : 'Copy summary'}
+              </button>
+              <button
+                onClick={() => handleCopySummary('markdown')}
+                style={resultButtonStyle}
+                {...resultButtonHover}
+              >
+                {copiedFormat === 'markdown' ? 'Copied!' : 'Copy as Markdown'}
               </button>
             </div>
           </div>

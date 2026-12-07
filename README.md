@@ -11,6 +11,7 @@ A modern web application for calculating job costs on the University of Michigan
 - Import from existing SLURM headers by pasting `#SBATCH` directives
 - Import feedback for missing required directives, parse errors, and ignored lines
 - Preserves additional imported script content (unsupported `#SBATCH` directives and command/module lines) in the generated script example
+- Copy the cost summary as plain text or Markdown, with a link that reopens the calculator with the same inputs
 - Responsive design for desktop and mobile
 - Detailed breakdown of resources and dominant billing factor
 
@@ -73,7 +74,18 @@ The built files will be in the `dist` directory.
 npm test
 ```
 
-Unit tests live in `src/sbatchParser.test.js` (parser functions) and `src/App.test.jsx` (UI integration).
+Tests:
+
+- `src/sbatchParser.test.js` — `#SBATCH` parser functions
+- `src/shareUrl.test.js` — share-link building and parsing/validation
+- `src/costSummary.test.js` — copied plain-text/Markdown summaries
+- `src/App.test.jsx` — UI integration (jsdom)
+
+### Continuous Integration and Deployment
+
+- **PR checks** (`.github/workflows/pr-checks.yml`): every pull request to `main` runs `npm ci`, `npm test`, and `npm run build`
+- **Deploy** (`.github/workflows/npm-build-vite.yml`): every push to `main` runs the tests, builds, and deploys `dist/` to GitHub Pages
+- **Dependabot** (`.github/dependabot.yml`): weekly grouped PRs keep GitHub Actions versions current
 
 ## Usage
 
@@ -94,6 +106,32 @@ Unit tests live in `src/sbatchParser.test.js` (parser functions) and `src/App.te
 8. **Import Existing Header (Optional)**: Paste `#SBATCH` lines from an existing script and click **Parse Header** to populate fields
   - The import panel is collapsed by default; use **Show Import Tool** to expand it
   - Use **Load Example Header** to populate a sample import template quickly
+9. **Share the Result (Optional)**: Use **Copy summary** (plain text) or **Copy as Markdown** on the results card to copy the cost, its breakdown, and a link back to the calculator
+
+### Sharing Results
+
+The copied summary ends with a link that reopens the calculator with the same configuration. Opening a link prefills the form; changing the cluster, partition, or job type afterward resets the fields to that partition's defaults as usual. Invalid or unknown parameters are ignored.
+
+| Parameter | Meaning | Example |
+|-----------|---------|---------|
+| `cluster` | `greatlakes` or `armis2` (required) | `greatlakes` |
+| `partition` | Partition key on that cluster (required) | `gpu` |
+| `type` | `standard`, `multicore`, or `array` | `multicore` |
+| `cores` | CPU cores | `4` |
+| `mem` | Memory in GB | `28` |
+| `gpus` | GPU count (GPU partitions only) | `2` |
+| `gpuType` | Armis2 GPU partition only: `v100` or `titanv` | `titanv` |
+| `time` | Runtime in SLURM format `D-HH:MM:SS` | `0-02:30:00` |
+| `array` | Number of array tasks (array jobs only) | `10` |
+
+Validation rules for hand-edited links:
+
+- `cores`, `mem`, and `array` must be whole positive integers and `gpus` a whole non-negative integer (e.g. `4junk` or `28GB` are ignored); invalid values fall back to the partition defaults
+- `cores` and `mem` are clamped to the partition (or Armis2 GPU type) limits; `gpus` is capped at 5 and forced to 0 on non-GPU partitions
+- `type=standard` always uses 1 core, regardless of `cores`
+- An invalid or unrepresentably large `time` falls back to 1 hour
+
+Links encode the form inputs only; imported `#SBATCH` passthrough content is not included.
 
 ### SBATCH Header Import
 
