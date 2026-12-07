@@ -159,6 +159,34 @@ describe('parseShareParams', () => {
     expect([parsed.days, parsed.hours, parsed.minutes, parsed.seconds]).toEqual([0, 1, 0, 0]);
   });
 
+  it('rejects partially numeric values instead of truncating them', () => {
+    const parsed = parseShareParams(
+      '?cluster=greatlakes&partition=standard&type=array&cores=4junk&mem=28GB&array=10tasks',
+      CONFIG
+    );
+    expect(parsed.cores).toBe(CONFIG.greatlakes.partitions.standard.defaultCores);
+    expect(parsed.memory).toBe(7);
+    expect(parsed.arrayJobCount).toBe(1);
+  });
+
+  it('rejects array counts beyond the safe integer range', () => {
+    for (const digits of [20, 400]) {
+      const parsed = parseShareParams(`?cluster=greatlakes&partition=standard&type=array&array=${'9'.repeat(digits)}`, CONFIG);
+      expect(parsed.arrayJobCount).toBe(1);
+    }
+  });
+
+  it('falls back to the default runtime when time is too large to be finite', () => {
+    const parsed = parseShareParams(`?cluster=greatlakes&partition=standard&time=${'9'.repeat(400)}`, CONFIG);
+    expect([parsed.days, parsed.hours, parsed.minutes, parsed.seconds]).toEqual([0, 1, 0, 0]);
+  });
+
+  it('forces standard jobs to one core even when cores is supplied', () => {
+    const parsed = parseShareParams('?cluster=greatlakes&partition=standard&type=standard&cores=4&mem=20', CONFIG);
+    expect(parsed.cores).toBe(1);
+    expect(parsed.memory).toBe(20);
+  });
+
   it('clamps cores and memory to partition limits', () => {
     const parsed = parseShareParams('?cluster=greatlakes&partition=standard&type=multicore&cores=9999&mem=99999', CONFIG);
     expect(parsed.cores).toBe(36);

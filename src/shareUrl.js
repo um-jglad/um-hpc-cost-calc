@@ -1,4 +1,4 @@
-import { parsePositiveInteger, parseTimeDirectiveToSeconds } from './sbatchParser';
+import { parseTimeDirectiveToSeconds } from './sbatchParser';
 
 const JOB_TYPES = ['standard', 'multicore', 'array'];
 const MAX_GPUS = 5;
@@ -6,6 +6,14 @@ const DEFAULT_RUNTIME_SECONDS = 60 * 60;
 
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 const pad2 = (n) => String(n).padStart(2, '0');
+
+// Share links are hand-editable, so unlike #SBATCH parsing we require the whole
+// value to be a positive safe integer ("4junk" and "1e400" are rejected).
+const parseStrictPositiveInteger = (raw) => {
+  if (raw === null || !/^\d+$/.test(raw.trim())) return null;
+  const num = Number(raw.trim());
+  return Number.isSafeInteger(num) && num > 0 ? num : null;
+};
 
 const formatSlurmTime = (totalSeconds) => {
   const days = Math.floor(totalSeconds / 86400);
@@ -62,11 +70,13 @@ export const parseShareParams = (search, clusterConfig) => {
       : partitionData.defaultGpuType || '';
 
   const limits = (gpuType && gpuTypes?.[gpuType]) || partitionData;
-  const defaultCores = jobType === 'standard' ? 1 : partitionData.defaultCores;
-
-  const cores = Math.min(parsePositiveInteger(params.get('cores')) ?? defaultCores, limits.maxCores);
+  // Standard jobs are single-core in the App, so ignore any cores param for them.
+  const cores =
+    jobType === 'standard'
+      ? 1
+      : Math.min(parseStrictPositiveInteger(params.get('cores')) ?? partitionData.defaultCores, limits.maxCores);
   const memory = Math.min(
-    parsePositiveInteger(params.get('mem')) ?? Math.round(cores * partitionData.defaultMemoryPerCore),
+    parseStrictPositiveInteger(params.get('mem')) ?? Math.round(cores * partitionData.defaultMemoryPerCore),
     limits.maxMemory
   );
 
@@ -77,9 +87,9 @@ export const parseShareParams = (search, clusterConfig) => {
   }
 
   const parsedSeconds = parseTimeDirectiveToSeconds(params.get('time'));
-  const totalSeconds = parsedSeconds ?? DEFAULT_RUNTIME_SECONDS;
+  const totalSeconds = Number.isSafeInteger(parsedSeconds) ? parsedSeconds : DEFAULT_RUNTIME_SECONDS;
 
-  const arrayCount = parsePositiveInteger(params.get('array'));
+  const arrayCount = parseStrictPositiveInteger(params.get('array'));
 
   return {
     cluster,
