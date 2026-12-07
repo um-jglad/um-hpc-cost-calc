@@ -241,7 +241,8 @@ function App() {
     // If expanding the script, scroll to it after a short delay to allow for expansion animation
     if (newShowSbatch && sbatchRef.current) {
       setTimeout(() => {
-        sbatchRef.current.scrollIntoView({
+        // The section may have unmounted before the timer fires
+        sbatchRef.current?.scrollIntoView?.({
           behavior: 'smooth',
           block: 'start',
           inline: 'nearest'

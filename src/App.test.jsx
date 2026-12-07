@@ -83,6 +83,29 @@ describe('App SBATCH import cluster reparse', () => {
     root = null;
   });
 
+  it('does not throw when the SLURM script scroll timer fires after unmount', async () => {
+    const errors = [];
+    const onError = (event) => errors.push(event.error ?? event);
+    window.addEventListener('error', onError);
+    process.on('uncaughtException', onError);
+
+    try {
+      await clickButtonByText(container, 'Show SLURM Script');
+      await act(async () => {
+        root.unmount();
+      });
+      // Outlast the 150 ms scroll delay in handleSbatchToggle
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    } finally {
+      window.removeEventListener('error', onError);
+      process.off('uncaughtException', onError);
+      // afterEach unmounts again; give it a fresh root
+      root = createRoot(container);
+    }
+
+    expect(errors).toEqual([]);
+  });
+
   it('reparses imported header values when switching clusters instead of resetting defaults', async () => {
     const clusterInput = container.querySelector('#cluster');
     const partitionInput = container.querySelector('#partition');
