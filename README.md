@@ -11,6 +11,7 @@ A modern web application for calculating job costs on the University of Michigan
 - Import from existing SLURM headers by pasting `#SBATCH` directives
 - Import feedback for missing required directives, parse errors, and ignored lines
 - Preserves additional imported script content (unsupported `#SBATCH` directives and command/module lines) in the generated script example
+- Copy the cost summary as plain text or Markdown, with a link that reopens the calculator with the same inputs
 - Responsive design for desktop and mobile
 - Detailed breakdown of resources and dominant billing factor
 
@@ -94,6 +95,25 @@ Unit tests live in `src/sbatchParser.test.js` (parser functions) and `src/App.te
 8. **Import Existing Header (Optional)**: Paste `#SBATCH` lines from an existing script and click **Parse Header** to populate fields
   - The import panel is collapsed by default; use **Show Import Tool** to expand it
   - Use **Load Example Header** to populate a sample import template quickly
+9. **Share the Result (Optional)**: Use **Copy summary** (plain text) or **Copy as Markdown** on the results card to copy the cost, its breakdown, and a link back to the calculator
+
+### Sharing Results
+
+The copied summary ends with a link that reopens the calculator with the same configuration. Opening a link prefills the form; changing the cluster, partition, or job type afterward resets the fields to that partition's defaults as usual. Invalid or unknown parameters are ignored.
+
+| Parameter | Meaning | Example |
+|-----------|---------|---------|
+| `cluster` | `greatlakes` or `armis2` (required) | `greatlakes` |
+| `partition` | Partition key on that cluster (required) | `gpu` |
+| `type` | `standard`, `multicore`, or `array` | `multicore` |
+| `cores` | CPU cores | `4` |
+| `mem` | Memory in GB | `28` |
+| `gpus` | GPU count (GPU partitions only) | `2` |
+| `gpuType` | Armis2 GPU partition only: `v100` or `titanv` | `titanv` |
+| `time` | Runtime in SLURM format `D-HH:MM:SS` | `0-02:30:00` |
+| `array` | Number of array tasks (array jobs only) | `10` |
+
+Links encode the form inputs only; imported `#SBATCH` passthrough content is not included.
 
 ### SBATCH Header Import
 

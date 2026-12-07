@@ -25,6 +25,37 @@ const setControlValue = (element, value) => {
   element.dispatchEvent(new Event('change', { bubbles: true }));
 };
 
+const installBrowserMocks = () => {
+  const localStorageMock = {
+    getItem: () => null,
+    setItem: () => {},
+    removeItem: () => {},
+    clear: () => {}
+  };
+  Object.defineProperty(window, 'localStorage', {
+    value: localStorageMock,
+    configurable: true
+  });
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: localStorageMock,
+    configurable: true
+  });
+
+  Object.defineProperty(window, 'matchMedia', {
+    value: () => ({
+      matches: false,
+      media: '',
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false
+    }),
+    configurable: true
+  });
+};
+
 describe('App SBATCH import cluster reparse', () => {
   let container;
   let root;
@@ -32,34 +63,7 @@ describe('App SBATCH import cluster reparse', () => {
   beforeEach(async () => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-    const localStorageMock = {
-      getItem: () => null,
-      setItem: () => {},
-      removeItem: () => {},
-      clear: () => {}
-    };
-    Object.defineProperty(window, 'localStorage', {
-      value: localStorageMock,
-      configurable: true
-    });
-    Object.defineProperty(globalThis, 'localStorage', {
-      value: localStorageMock,
-      configurable: true
-    });
-
-    Object.defineProperty(window, 'matchMedia', {
-      value: () => ({
-        matches: false,
-        media: '',
-        onchange: null,
-        addListener: () => {},
-        removeListener: () => {},
-        addEventListener: () => {},
-        removeEventListener: () => {},
-        dispatchEvent: () => false
-      }),
-      configurable: true
-    });
+    installBrowserMocks();
 
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -209,5 +213,152 @@ describe('App SBATCH import cluster reparse', () => {
     expect(container.textContent).not.toContain('#SBATCH --cpus-per-task=16');
     expect(container.textContent).not.toContain('#SBATCH --mem=64G');
     expect(container.textContent).not.toContain('#SBATCH --gres=gpu:2');
+  });
+});
+
+describe('App share links and copy summary', () => {
+  let container;
+  let root;
+  let clipboardWrites;
+
+  const render = async (search = '') => {
+    window.history.replaceState({}, '', `/${search}`);
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <React.StrictMode>
+          <App />
+        </React.StrictMode>
+      );
+    });
+  };
+
+  const unmount = async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  };
+
+  const clickExactButton = async (label) => {
+    const button = Array.from(container.querySelectorAll('button')).find((candidate) => candidate.textContent === label);
+    if (!button) throw new Error(`Button "${label}" was not found.`);
+    await act(async () => {
+      button.click();
+    });
+  };
+
+  const buttonLabels = () => Array.from(container.querySelectorAll('button')).map((b) => b.textContent);
+
+  beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    installBrowserMocks();
+    clipboardWrites = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (text) => { clipboardWrites.push(text); } },
+      configurable: true
+    });
+  });
+
+  afterEach(async () => {
+    await unmount();
+    window.history.replaceState({}, '', '/');
+  });
+
+  const GPU_ARRAY_QUERY =
+    '?cluster=armis2&partition=gpu&type=array&cores=8&mem=24&gpus=2&gpuType=titanv&time=0-02:30:00&array=10';
+
+  it('loads the form from share-link query params without resetting to partition defaults', async () => {
+    await render(GPU_ARRAY_QUERY);
+
+    expect(container.querySelector('#cluster').value).toBe('armis2');
+    expect(container.querySelector('#partition').value).toBe('gpu');
+    expect(container.querySelector('#jobType').value).toBe('array');
+    expect(container.querySelector('#gpuType').value).toBe('titanv');
+    expect(container.querySelector('#cores').value).toBe('8');
+    expect(container.querySelector('#memory').value).toBe('24');
+    expect(container.querySelector('#gpus').value).toBe('2');
+    expect(container.querySelector('#hours').value).toBe('2');
+    expect(container.querySelector('#minutes').value).toBe('30');
+    expect(container.querySelector('#arrayJobCount').value).toBe('10');
+  });
+
+  it('resets to partition defaults once the user changes the partition after loading a link', async () => {
+    await render('?cluster=greatlakes&partition=standard&type=multicore&cores=4&mem=28');
+    expect(container.querySelector('#cores').value).toBe('4');
+
+    await act(async () => {
+      setControlValue(container.querySelector('#partition'), 'debug');
+    });
+
+    expect(container.querySelector('#partition').value).toBe('debug');
+    expect(container.querySelector('#cores').value).toBe('1');
+  });
+
+  it('ignores an invalid share link and shows the normal defaults', async () => {
+    await render('?cluster=bogus&partition=nope&cores=99');
+
+    expect(container.querySelector('#cluster').value).toBe('greatlakes');
+    expect(container.querySelector('#cores').value).toBe('1');
+    expect(container.querySelector('#hours').value).toBe('1');
+  });
+
+  it('copies a plain-text summary containing a restorable link', async () => {
+    await render('?cluster=greatlakes&partition=standard&type=multicore&cores=4&mem=28&time=0-01:30:00');
+
+    await clickButtonByText(container, 'Copy summary');
+
+    expect(clipboardWrites).toHaveLength(1);
+    expect(clipboardWrites[0]).toContain('Estimated job cost: $');
+    expect(clipboardWrites[0]).toContain('Cores: 4');
+    expect(clipboardWrites[0]).toContain(`${import.meta.env.BASE_URL}?`);
+    expect(clipboardWrites[0]).toContain('cores=4');
+    expect(buttonLabels()).toContain('Copied!');
+  });
+
+  it('copies a markdown summary', async () => {
+    await render('?cluster=greatlakes&partition=standard&type=multicore&cores=4&mem=28');
+
+    await clickButtonByText(container, 'Copy as Markdown');
+
+    expect(clipboardWrites).toHaveLength(1);
+    expect(clipboardWrites[0]).toContain('### Estimated Job Cost: $');
+    expect(clipboardWrites[0]).toContain('| Cores | 4 |');
+  });
+
+  it('keeps summary copy feedback separate from the SLURM script Copy button', async () => {
+    await render('');
+    await clickButtonByText(container, 'Show SLURM Script');
+
+    await clickButtonByText(container, 'Copy summary');
+    expect(buttonLabels().filter((label) => label === 'Copied!')).toHaveLength(1);
+    expect(buttonLabels()).toContain('Copy');
+    expect(buttonLabels()).toContain('Copy as Markdown');
+
+    await unmount();
+    await render('');
+    await clickButtonByText(container, 'Show SLURM Script');
+    await clickExactButton('Copy');
+    expect(buttonLabels()).toContain('Copy summary');
+    expect(buttonLabels()).toContain('Copy as Markdown');
+  });
+
+  it('produces a link that reproduces the same cost when opened', async () => {
+    await render(GPU_ARRAY_QUERY);
+    const originalCost = container.querySelector('.cost-display').textContent;
+
+    await clickButtonByText(container, 'Copy as Markdown');
+    const link = clipboardWrites[0].match(/\]\((http[^)]+)\)/)[1];
+    const { pathname, search } = new URL(link);
+    expect(pathname).toBe(import.meta.env.BASE_URL);
+
+    await unmount();
+    await render(search);
+
+    expect(container.querySelector('.cost-display').textContent).toBe(originalCost);
+    expect(container.querySelector('#gpuType').value).toBe('titanv');
+    expect(container.querySelector('#arrayJobCount').value).toBe('10');
   });
 });
